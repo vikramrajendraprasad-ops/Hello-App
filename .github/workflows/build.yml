@@ -1,0 +1,92 @@
+name: Build Hello World
+
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout (Just to initialize)
+      uses: actions/checkout@v3
+
+    - name: Setup Tools
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y aapt android-sdk-build-tools openjdk-17-jdk
+        curl -L -o android.jar https://github.com/Sable/android-platforms/raw/master/android-30/android.jar
+
+    - name: Create Source Files
+      run: |
+        mkdir -p project/res/layout project/src/com/example/hello project/gen project/obj project/bin
+        
+        # Manifest
+        cat > project/AndroidManifest.xml <<EOF
+        <?xml version="1.0" encoding="utf-8"?>
+        <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.hello">
+            <application android:label="Hello App">
+                <activity android:name=".MainActivity" android:exported="true">
+                    <intent-filter>
+                        <action android:name="android.intent.action.MAIN" />
+                        <category android:name="android.intent.category.LAUNCHER" />
+                    </intent-filter>
+                </activity>
+            </application>
+        </manifest>
+        EOF
+        
+        # Layout
+        cat > project/res/layout/activity_main.xml <<EOF
+        <?xml version="1.0" encoding="utf-8"?>
+        <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center">
+            <TextView android:text="IT WORKED!" android:textSize="40sp" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+        </LinearLayout>
+        EOF
+        
+        # Java
+        cat > project/src/com/example/hello/MainActivity.java <<EOF
+        package com.example.hello;
+        import android.app.Activity;
+        import android.os.Bundle;
+        public class MainActivity extends Activity {
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+                super.onCreate(savedInstanceState);
+                setContentView(R.layout.activity_main);
+            }
+        }
+        EOF
+
+    - name: Build APK
+      run: |
+        cd project
+        JAR="../../android.jar"
+        
+        # 1. R.java
+        aapt package -f -m -J gen -M AndroidManifest.xml -S res -I "$JAR"
+        
+        # 2. Compile
+        javac -d obj -cp "$JAR" -source 1.8 -target 1.8 $(find gen -name "*.java") $(find src -name "*.java")
+        
+        # 3. Dex
+        DX=$(find /usr/lib/android-sdk/build-tools -name dx | head -n 1)
+        $DX --dex --output=bin/classes.dex obj
+        
+        # 4. Package
+        aapt package -f -M AndroidManifest.xml -S res -I "$JAR" -F bin/unsigned.apk bin
+        
+        # 5. Sign
+        keytool -genkey -v -keystore key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias key -storepass android -keypass android -dname "CN=Test"
+        jarsigner -verbose -sigalg SHA1withRSA -digestalg SHA1 -keystore key.jks -storepass android bin/unsigned.apk key
+        
+        # 6. Rename
+        mv bin/unsigned.apk ../HelloApp.apk
+
+    - name: Upload APK
+      uses: actions/upload-artifact@v3
+      with:
+        name: HelloApp
+        path: HelloApp.apk
